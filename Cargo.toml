@@ -1,0 +1,11 @@
+[package]
+name = "cellforge"
+version = "0.1.0"
+edition = "2021"
+description = "Spreadsheet engine: formula parser, dependency graph, incremental recalculation"
+license = "MIT"
+
+[dependencies]
+
+[profile.release]
+lto = true
