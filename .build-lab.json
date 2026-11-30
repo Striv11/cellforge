@@ -1,0 +1,1 @@
+{"name": "cellforge", "description": "A spreadsheet engine from scratch in Rust: parser, dependency graph, incremental recalc, WASM grid.", "language": "Rust", "arc_days": 7, "pages": true}
