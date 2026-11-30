@@ -1,14 +1,17 @@
 //! cellforge: a spreadsheet engine written from scratch.
 //!
-//! Day 1 covers addresses, values, the formula parser and a pure evaluator.
+//! Addresses, values, the formula parser, a pure evaluator and the `Sheet` model
+//! with dependency tracking and incremental recalculation.
 pub mod addr;
 pub mod ast;
 pub mod eval;
 pub mod parser;
+pub mod sheet;
 pub mod value;
 
 pub use addr::{CellAddr, Range};
 pub use ast::Expr;
 pub use eval::{eval, Context};
 pub use parser::{parse, ParseError};
+pub use sheet::Sheet;
 pub use value::{ErrorKind, Value};

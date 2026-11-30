@@ -29,7 +29,9 @@ Building it from scratch exercises several classic engineering ideas:
 ```
 Invariants: evaluation never panics (errors are `Value::Error`), parsing never recurses beyond a fixed depth, and incremental recalculation must equal a full recompute.
 
-Module map (`src/`): `addr` (A1 addresses, ranges), `value` (values, errors), `ast`, `parser`, `eval`.
+Module map (`src/`): `addr` (A1 addresses, ranges), `value` (values, errors), `ast`, `parser`, `eval`, `sheet` (cells, dependency graph, recalculation).
+
+Cycles: a cell that is on, or statically downstream of, a cycle evaluates to `#CYCLE!`, even if a lazy function like `IF` would skip the cyclic branch. This keeps incremental and full recalculation identical.
 
 ## Setup
 Prerequisites: a stable Rust toolchain (rustfmt, clippy).
@@ -39,12 +41,22 @@ cargo test
 ```
 
 ## Demo
-Planned. Day 1 status: the formula front end is usable as a library:
+Planned. Day 2 status: the engine is usable as a library. Formula front end:
 ```rust
 use cellforge::{eval, parse, CellAddr, Context, Value};
 struct Empty;
 impl Context for Empty { fn cell(&self, _: CellAddr) -> Value { Value::Empty } }
 assert_eq!(eval(&parse("ROUND(2*(3+4)^2/7, 1)").unwrap(), &Empty), Value::Number(14.0));
+```
+Sheet with incremental recalculation:
+```rust
+use cellforge::{CellAddr, Sheet};
+let a = |s| CellAddr::parse(s).unwrap();
+let mut sheet = Sheet::new();
+sheet.set(a("A1"), "2").unwrap();
+sheet.set(a("B1"), "=A1*10").unwrap();
+sheet.set(a("A1"), "5").unwrap(); // recomputes only B1
+assert_eq!(sheet.get(a("B1")).to_string(), "50");
 ```
 The interactive browser demo (type formulas, scroll 100k rows) is on the roadmap.
 
@@ -56,7 +68,7 @@ The interactive browser demo (type formulas, scroll 100k rows) is on the roadmap
 ## Roadmap
 See [PLAN.md](PLAN.md) for the 7-day arc.
 - [x] Day 1: addresses, parser, evaluator
-- [ ] Day 2: sheet model, dependency graph, cycles
+- [x] Day 2: sheet model, dependency graph, cycles
 - [ ] Day 3: incremental recalculation and benchmarks
 - [ ] Day 4: WASM bindings, minimal grid
 - [ ] Day 5: virtualized grid UI

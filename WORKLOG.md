@@ -8,3 +8,9 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Added CI, a placeholder landing page and the Pages workflow so the live link works from day one.
 - Learned: ranges as direct function args skip text, but direct text args that are not numeric give `#VALUE!`. That distinction matters for SUM.
 - Next (day 2): sheet model, reverse dependency graph, topological recalculation and `#CYCLE!` detection.
+
+## 2026-11-30 (day 2)
+- Added `Sheet`: constants/text/formulas, a reverse dependency graph (cell deps plus range deps), Kahn topological recalculation limited to the transitive dependents of an edit, and `#CYCLE!` for self, mutual and range cycles. `set` returns the recomputed cells (day 3 will assert on this); parse errors leave the sheet untouched.
+- Property test (40 seeds x 120 random edits) compares incremental state to `recalc_all` after every edit.
+- Learned: the property test immediately found that lazy `IF` could skip a cyclic branch incrementally while a full recompute flagged it. Fixed by tracking a `cyclic` set and treating any static read of a cyclic cell as cyclic.
+- Next (day 3): range deps are currently a linear list scanned per lookup; replace with an indexed structure, add the 100k chain / SUM benchmarks and document them.
