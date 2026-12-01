@@ -60,6 +60,16 @@ assert_eq!(sheet.get(a("B1")).to_string(), "50");
 ```
 The interactive browser demo (type formulas, scroll 100k rows) is on the roadmap.
 
+## Performance
+`cargo run --release --example bench` (100k cells, release build, one dev machine):
+
+| Edit | Cells recomputed | Time |
+|------|------------------|------|
+| head of a 100k-cell `=A{n}+1` chain | 100,000 | ~33 ms (budget 50 ms) |
+| one cell inside a 100k-cell `SUM` range | 2 | ~3.4 ms (budget 20 ms) |
+
+Range dependencies are stored once per range in a `(column, row/1024)` bucket index (very large ranges use a fallback list), never expanded per cell. Recalculation walks the dirty closure once, then runs Kahn's algorithm over dense integer ids with a small Fx-style hasher.
+
 ## Design decisions & trade-offs
 - Excel semantics where cheap (precedence, coercions, case-insensitive text compare) so formulas behave as users expect.
 - Zero runtime dependencies in the core to keep the WASM binary small.
@@ -69,7 +79,7 @@ The interactive browser demo (type formulas, scroll 100k rows) is on the roadmap
 See [PLAN.md](PLAN.md) for the 7-day arc.
 - [x] Day 1: addresses, parser, evaluator
 - [x] Day 2: sheet model, dependency graph, cycles
-- [ ] Day 3: incremental recalculation and benchmarks
+- [x] Day 3: incremental recalculation and benchmarks
 - [ ] Day 4: WASM bindings, minimal grid
 - [ ] Day 5: virtualized grid UI
 - [ ] Day 6: more functions, undo/redo, CSV, persistence

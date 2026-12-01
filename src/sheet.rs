@@ -7,7 +7,34 @@ use crate::eval::{eval, Context};
 use crate::parser::{parse, ParseError};
 use crate::value::{ErrorKind, Value};
 use crate::Expr;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Small multiply-rotate hasher (FxHash-style). Keys are our own cell
+/// addresses, so DoS-resistant SipHash is unnecessary and ~3x slower.
+#[derive(Default, Clone)]
+struct FastHasher(u64);
+
+impl Hasher for FastHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+    fn write_u32(&mut self, n: u32) {
+        self.write_u64(u64::from(n));
+    }
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(5) ^ n).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type FastBuild = BuildHasherDefault<FastHasher>;
+type HashMap<K, V> = std::collections::HashMap<K, V, FastBuild>;
+type HashSet<K> = std::collections::HashSet<K, FastBuild>;
 
 #[derive(Clone, Debug)]
 enum Content {
@@ -35,13 +62,79 @@ fn in_range(r: &Range, a: CellAddr) -> bool {
     (r.start.row..=r.end.row).contains(&a.row) && (r.start.col..=r.end.col).contains(&a.col)
 }
 
+/// Rows per bucket in the range index.
+const CHUNK: u32 = 1024;
+/// Ranges touching more buckets than this go to a linearly scanned list.
+const MAX_BUCKETS: u64 = 4096;
+
+/// Spatial index of (range -> formula cell). Ranges are registered in every
+/// `(col, row / CHUNK)` bucket they overlap, so finding the ranges that
+/// contain a cell touches one bucket instead of every range in the sheet.
+#[derive(Clone, Debug, Default)]
+struct RangeIndex {
+    buckets: HashMap<(u32, u32), Vec<(Range, CellAddr)>>,
+    wide: Vec<(Range, CellAddr)>,
+}
+
+impl RangeIndex {
+    fn bucket_keys(r: &Range) -> Option<impl Iterator<Item = (u32, u32)>> {
+        let (c0, c1) = (r.start.col, r.end.col);
+        let (k0, k1) = (r.start.row / CHUNK, r.end.row / CHUNK);
+        let n = u64::from(c1 - c0 + 1) * u64::from(k1 - k0 + 1);
+        (n <= MAX_BUCKETS).then(|| (c0..=c1).flat_map(move |c| (k0..=k1).map(move |k| (c, k))))
+    }
+
+    fn insert(&mut self, r: Range, f: CellAddr) {
+        match Self::bucket_keys(&r) {
+            Some(keys) => {
+                for k in keys {
+                    self.buckets.entry(k).or_default().push((r, f));
+                }
+            }
+            None => self.wide.push((r, f)),
+        }
+    }
+
+    fn remove(&mut self, r: &Range, f: CellAddr) {
+        match Self::bucket_keys(r) {
+            Some(keys) => {
+                for k in keys {
+                    if let Some(v) = self.buckets.get_mut(&k) {
+                        v.retain(|(rr, ff)| !(*ff == f && rr == r));
+                        if v.is_empty() {
+                            self.buckets.remove(&k);
+                        }
+                    }
+                }
+            }
+            None => self.wide.retain(|(rr, ff)| !(*ff == f && rr == r)),
+        }
+    }
+
+    fn containing(&self, a: CellAddr) -> impl Iterator<Item = CellAddr> + '_ {
+        self.buckets
+            .get(&(a.col, a.row / CHUNK))
+            .into_iter()
+            .flatten()
+            .chain(self.wide.iter())
+            .filter(move |(r, _)| in_range(r, a))
+            .map(|(_, f)| *f)
+    }
+}
+
+/// Cells to recompute (index = id) and `(from, to)` edges among them.
+struct Graph {
+    nodes: Vec<CellAddr>,
+    edges: Vec<(u32, u32)>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Sheet {
     cells: HashMap<CellAddr, Cell>,
     /// precedent cell -> formula cells that read it directly.
     cell_dependents: HashMap<CellAddr, HashSet<CellAddr>>,
-    /// (range, formula cell that reads it).
-    range_dependents: Vec<(Range, CellAddr)>,
+    /// Indexed (range, formula cell that reads it) pairs.
+    range_dependents: RangeIndex,
     /// Cells currently on or downstream of a cycle. Tracked explicitly (not by
     /// value) so lazy functions like IF cannot hide a static dependency on a cycle.
     cyclic: HashSet<CellAddr>,
@@ -114,15 +207,22 @@ impl Sheet {
                 );
             }
         }
-        let mut dirty = self.transitive_dependents(addr);
-        dirty.insert(addr);
-        Ok(self.recalc(dirty))
+        let graph = self.dirty_closure(addr);
+        Ok(self.recalc(graph))
     }
 
     /// Recomputes every cell from scratch; the reference the incremental path must match.
     pub fn recalc_all(&mut self) -> Vec<CellAddr> {
-        let all = self.cells.keys().copied().collect();
-        self.recalc(all)
+        let nodes: Vec<CellAddr> = self.cells.keys().copied().collect();
+        let ids: HashMap<CellAddr, u32> = nodes.iter().zip(0u32..).map(|(a, i)| (*a, i)).collect();
+        let mut edges = Vec::new();
+        for (i, &a) in (0u32..).zip(&nodes) {
+            edges.extend(
+                self.direct_dependents(a)
+                    .filter_map(|f| ids.get(&f).map(|&j| (i, j))),
+            );
+        }
+        self.recalc(Graph { nodes, edges })
     }
 
     fn register(&mut self, addr: CellAddr, content: &Content) {
@@ -131,14 +231,14 @@ impl Sheet {
                 self.cell_dependents.entry(*c).or_default().insert(addr);
             }
             for r in ranges {
-                self.range_dependents.push((*r, addr));
+                self.range_dependents.insert(*r, addr);
             }
         }
     }
 
     fn unregister(&mut self, addr: CellAddr) {
         if let Some(Cell {
-            content: Content::Formula { cells, .. },
+            content: Content::Formula { cells, ranges, .. },
             ..
         }) = self.cells.get(&addr)
         {
@@ -150,7 +250,9 @@ impl Sheet {
                     }
                 }
             }
-            self.range_dependents.retain(|(_, f)| *f != addr);
+            for r in ranges {
+                self.range_dependents.remove(r, addr);
+            }
         }
     }
 
@@ -162,49 +264,58 @@ impl Sheet {
             .into_iter()
             .flatten()
             .copied();
-        let by_range = self
-            .range_dependents
-            .iter()
-            .filter(move |(r, _)| in_range(r, addr))
-            .map(|(_, f)| *f);
-        by_cell.chain(by_range)
+        by_cell.chain(self.range_dependents.containing(addr))
     }
 
-    fn transitive_dependents(&self, start: CellAddr) -> HashSet<CellAddr> {
-        let mut seen = HashSet::new();
-        let mut queue = VecDeque::from([start]);
-        while let Some(a) = queue.pop_front() {
+    /// Dirty set (`start` plus everything transitively downstream) with the
+    /// dependency edges among those cells, found in a single walk.
+    fn dirty_closure(&self, start: CellAddr) -> Graph {
+        let mut ids: HashMap<CellAddr, u32> = HashMap::default();
+        ids.insert(start, 0);
+        let mut nodes = vec![start];
+        let mut edges = Vec::new();
+        let mut next = 0;
+        while next < nodes.len() {
+            let a = nodes[next];
             for d in self.direct_dependents(a) {
-                if seen.insert(d) {
-                    queue.push_back(d);
-                }
+                let j = *ids.entry(d).or_insert_with(|| {
+                    nodes.push(d);
+                    (nodes.len() - 1) as u32
+                });
+                edges.push((next as u32, j));
             }
+            next += 1;
         }
-        seen
+        Graph { nodes, edges }
     }
 
-    /// Evaluates `dirty` in topological order (Kahn). Anything that never
-    /// reaches in-degree zero is on or downstream of a cycle -> `#CYCLE!`.
-    fn recalc(&mut self, dirty: HashSet<CellAddr>) -> Vec<CellAddr> {
-        let mut edges: HashMap<CellAddr, Vec<CellAddr>> = HashMap::new();
-        let mut indeg: HashMap<CellAddr, usize> = dirty.iter().map(|a| (*a, 0)).collect();
-        for &d in &dirty {
-            for f in self.direct_dependents(d) {
-                if let Some(n) = indeg.get_mut(&f) {
-                    *n += 1;
-                    edges.entry(d).or_default().push(f);
-                }
-            }
+    /// Evaluates the graph's cells in topological order (Kahn). Anything that
+    /// never reaches in-degree zero is on or downstream of a cycle -> `#CYCLE!`.
+    fn recalc(&mut self, g: Graph) -> Vec<CellAddr> {
+        let Graph { nodes, edges } = g;
+        let n = nodes.len();
+        // CSR adjacency.
+        let mut start = vec![0u32; n + 1];
+        let mut indeg = vec![0u32; n];
+        for &(f, t) in &edges {
+            start[f as usize + 1] += 1;
+            indeg[t as usize] += 1;
         }
-        let mut ready: Vec<CellAddr> = indeg
-            .iter()
-            .filter(|(_, n)| **n == 0)
-            .map(|(a, _)| *a)
-            .collect();
-        ready.sort();
-        let mut queue: VecDeque<CellAddr> = ready.into();
-        let mut order = Vec::with_capacity(dirty.len());
-        while let Some(a) = queue.pop_front() {
+        for i in 0..n {
+            start[i + 1] += start[i];
+        }
+        let mut fill = start.clone();
+        let mut adj = vec![0u32; edges.len()];
+        for &(f, t) in &edges {
+            adj[fill[f as usize] as usize] = t;
+            fill[f as usize] += 1;
+        }
+        let mut ready: Vec<u32> = (0..n as u32).filter(|&i| indeg[i as usize] == 0).collect();
+        ready.sort_by_key(|&i| nodes[i as usize]);
+        let mut queue: VecDeque<u32> = ready.into();
+        let mut order = Vec::with_capacity(n);
+        while let Some(i) = queue.pop_front() {
+            let a = nodes[i as usize];
             order.push(a);
             self.cyclic.remove(&a);
             let v = if self.reads_cyclic(a) {
@@ -216,17 +327,16 @@ impl Sheet {
             if let Some(c) = self.cells.get_mut(&a) {
                 c.value = v;
             }
-            for &f in edges.get(&a).map(|v| v.as_slice()).unwrap_or(&[]) {
-                let n = indeg.get_mut(&f).expect("dirty cell");
-                *n -= 1;
-                if *n == 0 {
+            for &f in &adj[start[i as usize] as usize..start[i as usize + 1] as usize] {
+                indeg[f as usize] -= 1;
+                if indeg[f as usize] == 0 {
                     queue.push_back(f);
                 }
             }
         }
-        if order.len() < dirty.len() {
-            let done: HashSet<_> = order.iter().copied().collect();
-            let mut stuck: Vec<_> = dirty.difference(&done).copied().collect();
+        if order.len() < n {
+            let mut stuck: Vec<CellAddr> =
+                (0..n).filter(|&i| indeg[i] > 0).map(|i| nodes[i]).collect();
             stuck.sort();
             for a in stuck {
                 self.cyclic.insert(a);

@@ -14,3 +14,9 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Property test (40 seeds x 120 random edits) compares incremental state to `recalc_all` after every edit.
 - Learned: the property test immediately found that lazy `IF` could skip a cyclic branch incrementally while a full recompute flagged it. Fixed by tracking a `cyclic` set and treating any static read of a cyclic cell as cyclic.
 - Next (day 3): range deps are currently a linear list scanned per lookup; replace with an indexed structure, add the 100k chain / SUM benchmarks and document them.
+
+## 2026-12-01 (day 3)
+- Replaced the linear range-dependency list with a bucket index keyed by (column, row/1024); ranges that would span >4096 buckets fall back to a scanned list. Rewrote recalculation to find the dirty closure in one walk and run Kahn over dense ids/CSR with a cheap Fx-style hasher.
+- Added `tests/scale.rs` (exact recompute counts, unrelated ranges untouched, multi-bucket and wide ranges, formula replacement unregisters) and `examples/bench.rs`. Chain edit of 100k cells: 109 ms -> 33 ms; 100k SUM range edit ~3 ms. The day-2 incremental==full property test still passes.
+- Learned: most of the time was SipHash and per-node hash-map/Vec allocation, not the algorithm; dense ids gave the last big win. Two of my own tests initially put a formula inside its own range and correctly got `#CYCLE!`.
+- Next (day 4): wasm-bindgen bindings (`set_cell`, `get_display`, `viewport`), Node smoke test, minimal canvas grid.
