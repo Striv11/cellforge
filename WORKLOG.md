@@ -20,3 +20,8 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Added `tests/scale.rs` (exact recompute counts, unrelated ranges untouched, multi-bucket and wide ranges, formula replacement unregisters) and `examples/bench.rs`. Chain edit of 100k cells: 109 ms -> 33 ms; 100k SUM range edit ~3 ms. The day-2 incremental==full property test still passes.
 - Learned: most of the time was SipHash and per-node hash-map/Vec allocation, not the algorithm; dense ids gave the last big win. Two of my own tests initially put a formula inside its own range and correctly got `#CYCLE!`.
 - Next (day 4): wasm-bindgen bindings (`set_cell`, `get_display`, `viewport`), Node smoke test, minimal canvas grid.
+
+## 2026-12-02 (day 4, part 1)
+- Added `Engine`, a facade over `Sheet` using only primitives (`set_cell` by A1 or row/col, `get_display`, `get_input`, `viewport` row-major window, `col_name`). Out-of-range coordinates return errors or empty strings, never panic; a parse error leaves the sheet unchanged. `tests/engine.rs` covers recompute counts, errors, cycles in a viewport, grid edges and a row-100000 cell.
+- Blocker: this environment has no `wasm32-unknown-unknown` target, `wasm-bindgen` or network, so the actual wasm build and Node smoke test could not be done or verified. I did not fake them; Day 4 stays unticked in PLAN.md.
+- Next: with the target available, add a `wasm` feature with a thin `#[wasm_bindgen]` wrapper around `Engine`, the Node smoke test, and the canvas grid in `web/`.
