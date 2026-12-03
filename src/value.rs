@@ -9,6 +9,7 @@ pub enum ErrorKind {
     Name,
     Num,
     Cycle,
+    Na,
 }
 
 impl fmt::Display for ErrorKind {
@@ -20,6 +21,7 @@ impl fmt::Display for ErrorKind {
             ErrorKind::Name => "#NAME?",
             ErrorKind::Num => "#NUM!",
             ErrorKind::Cycle => "#CYCLE!",
+            ErrorKind::Na => "#N/A",
         })
     }
 }

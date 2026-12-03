@@ -25,3 +25,9 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Added `Engine`, a facade over `Sheet` using only primitives (`set_cell` by A1 or row/col, `get_display`, `get_input`, `viewport` row-major window, `col_name`). Out-of-range coordinates return errors or empty strings, never panic; a parse error leaves the sheet unchanged. `tests/engine.rs` covers recompute counts, errors, cycles in a viewport, grid edges and a row-100000 cell.
 - Blocker: this environment has no `wasm32-unknown-unknown` target, `wasm-bindgen` or network, so the actual wasm build and Node smoke test could not be done or verified. I did not fake them; Day 4 stays unticked in PLAN.md.
 - Next: with the target available, add a `wasm` feature with a thin `#[wasm_bindgen]` wrapper around `Engine`, the Node smoke test, and the canvas grid in `web/`.
+
+## 2026-12-03 (day 4 still blocked; Day 6 work pulled forward)
+- Environment still has no `wasm32-unknown-unknown` target, wasm-bindgen or network, so the wasm wrapper, Node smoke test and grid remain undone and Day 4 stays unticked.
+- Instead of idling, added native engine work that does not depend on wasm: `#N/A` error kind plus IFERROR, COUNTIF/SUMIF (operator criteria, same-type matching, offset-aligned sum range), INDEX, MATCH (exact / ascending / descending) and VLOOKUP (exact and approximate). Unit tests in `eval.rs` and a recalculation test in `tests/engine.rs` (editing a lookup table updates dependents).
+- Learned: these functions only take ranges for their table arguments, so the existing static range-dependency tracking covers them with no graph changes.
+- Next: with a wasm toolchain, do the wasm-bindgen wrapper + Node smoke test + grid (Day 4); otherwise TEXT-lite, CSV import/export and undo/redo.

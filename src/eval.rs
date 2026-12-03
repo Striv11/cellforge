@@ -236,8 +236,253 @@ fn call(name: &str, args: &[Expr], ctx: &dyn Context) -> Value {
                 Err(e) => Value::Error(e),
             }
         }
+        "IFERROR" => {
+            if let Some(e) = arity(args, 2, 2) {
+                return e;
+            }
+            match eval(&args[0], ctx) {
+                Value::Error(_) => eval(&args[1], ctx),
+                v => v,
+            }
+        }
+        "COUNTIF" | "SUMIF" => {
+            // COUNTIF(range, crit); SUMIF(range, crit, [sum_range]) (sum_range aligned by offset).
+            let (lo, hi) = if name == "COUNTIF" { (2, 2) } else { (2, 3) };
+            if let Some(e) = arity(args, lo, hi) {
+                return e;
+            }
+            let Expr::Range(r) = &args[0] else {
+                return Value::Error(ErrorKind::Value);
+            };
+            let crit = match eval(&args[1], ctx) {
+                Value::Error(e) => return Value::Error(e),
+                c => Criterion::new(&c),
+            };
+            let sum_start = match args.get(2) {
+                None => None,
+                Some(Expr::Range(sr)) => Some(sr.start),
+                Some(_) => return Value::Error(ErrorKind::Value),
+            };
+            let (mut count, mut total) = (0.0, 0.0);
+            for c in r.cells() {
+                let v = ctx.cell(c);
+                if !crit.matches(&v) {
+                    continue;
+                }
+                count += 1.0;
+                let target = match sum_start {
+                    None => v,
+                    Some(s) => {
+                        let row = s.row + (c.row - r.start.row);
+                        let col = s.col + (c.col - r.start.col);
+                        if row >= crate::addr::MAX_ROWS || col >= crate::addr::MAX_COLS {
+                            continue;
+                        }
+                        ctx.cell(CellAddr::new(row, col))
+                    }
+                };
+                match target {
+                    Value::Error(e) if name == "SUMIF" => return Value::Error(e),
+                    Value::Number(n) => total += n,
+                    _ => {}
+                }
+            }
+            num(Ok(if name == "COUNTIF" { count } else { total }))
+        }
+        "INDEX" => {
+            // INDEX(range, row, [col]); a one-row range accepts a single index as the column.
+            if let Some(e) = arity(args, 2, 3) {
+                return e;
+            }
+            let Expr::Range(r) = &args[0] else {
+                return Value::Error(ErrorKind::Value);
+            };
+            let idx = |e: &Expr| eval(e, ctx).to_number().map(|n| n.trunc());
+            let (mut row, mut col) = match (idx(&args[1]), args.get(2).map(idx)) {
+                (Ok(a), None) => (a, 1.0),
+                (Ok(a), Some(Ok(b))) => (a, b),
+                (Err(e), _) | (_, Some(Err(e))) => return Value::Error(e),
+            };
+            let (h, w) = (
+                (r.end.row - r.start.row + 1) as f64,
+                (r.end.col - r.start.col + 1) as f64,
+            );
+            if args.len() == 2 && h == 1.0 {
+                (row, col) = (1.0, row);
+            }
+            if row < 1.0 || col < 1.0 || row > h || col > w {
+                return Value::Error(ErrorKind::Ref);
+            }
+            let v = ctx.cell(CellAddr::new(
+                r.start.row + row as u32 - 1,
+                r.start.col + col as u32 - 1,
+            ));
+            if v == Value::Empty {
+                Value::Number(0.0)
+            } else {
+                v
+            }
+        }
+        "MATCH" => {
+            // MATCH(value, range, [type]) over a single row or column; type 0 exact (default 1 = largest <=).
+            if let Some(e) = arity(args, 2, 3) {
+                return e;
+            }
+            let Expr::Range(r) = &args[1] else {
+                return Value::Error(ErrorKind::Value);
+            };
+            if r.start.row != r.end.row && r.start.col != r.end.col {
+                return Value::Error(ErrorKind::Na);
+            }
+            let needle = eval(&args[0], ctx);
+            if let Value::Error(e) = needle {
+                return Value::Error(e);
+            }
+            let kind = match args.get(2).map_or(Ok(1.0), |e| eval(e, ctx).to_number()) {
+                Ok(k) => k,
+                Err(e) => return Value::Error(e),
+            };
+            match match_position(&needle, r, kind, ctx) {
+                Some(i) => Value::Number((i + 1) as f64),
+                None => Value::Error(ErrorKind::Na),
+            }
+        }
+        "VLOOKUP" => {
+            // VLOOKUP(value, table, col_index, [approximate=TRUE])
+            if let Some(e) = arity(args, 3, 4) {
+                return e;
+            }
+            let Expr::Range(r) = &args[1] else {
+                return Value::Error(ErrorKind::Value);
+            };
+            let needle = eval(&args[0], ctx);
+            if let Value::Error(e) = needle {
+                return Value::Error(e);
+            }
+            let col = match eval(&args[2], ctx).to_number() {
+                Ok(n) => n.trunc(),
+                Err(e) => return Value::Error(e),
+            };
+            let approx = match args.get(3).map_or(Ok(true), |e| eval(e, ctx).to_bool()) {
+                Ok(b) => b,
+                Err(e) => return Value::Error(e),
+            };
+            if col < 1.0 || col > (r.end.col - r.start.col + 1) as f64 {
+                return Value::Error(ErrorKind::Ref);
+            }
+            let key_col = Range::new(r.start, CellAddr::new(r.end.row, r.start.col));
+            match match_position(&needle, &key_col, if approx { 1.0 } else { 0.0 }, ctx) {
+                Some(i) => match ctx.cell(CellAddr::new(
+                    r.start.row + i as u32,
+                    r.start.col + col as u32 - 1,
+                )) {
+                    Value::Empty => Value::Number(0.0),
+                    v => v,
+                },
+                None => Value::Error(ErrorKind::Na),
+            }
+        }
         _ => Value::Error(ErrorKind::Name),
     }
+}
+
+/// Parsed COUNTIF/SUMIF criterion: optional operator prefix plus an operand.
+struct Criterion {
+    op: BinOp,
+    operand: Value,
+}
+
+impl Criterion {
+    fn new(c: &Value) -> Self {
+        let Value::Text(t) = c else {
+            return Criterion {
+                op: BinOp::Eq,
+                operand: c.clone(),
+            };
+        };
+        let (op, rest) = [
+            ("<=", BinOp::Le),
+            (">=", BinOp::Ge),
+            ("<>", BinOp::Ne),
+            ("<", BinOp::Lt),
+            (">", BinOp::Gt),
+            ("=", BinOp::Eq),
+        ]
+        .iter()
+        .find_map(|(p, o)| t.strip_prefix(p).map(|r| (*o, r)))
+        .unwrap_or((BinOp::Eq, t.as_str()));
+        let operand = match rest.trim().parse::<f64>() {
+            Ok(n) if n.is_finite() => Value::Number(n),
+            _ => match rest.to_ascii_uppercase().as_str() {
+                "TRUE" => Value::Bool(true),
+                "FALSE" => Value::Bool(false),
+                _ => Value::Text(rest.to_string()),
+            },
+        };
+        Criterion { op, operand }
+    }
+
+    fn matches(&self, v: &Value) -> bool {
+        // Like Excel, criteria only match cells of the same type (so "5" matches 5 but not text "a").
+        let same_type = matches!(
+            (v, &self.operand),
+            (Value::Number(_), Value::Number(_))
+                | (Value::Text(_), Value::Text(_))
+                | (Value::Bool(_), Value::Bool(_))
+        );
+        if !same_type {
+            return self.op == BinOp::Ne && !matches!(v, Value::Error(_));
+        }
+        compare_op(self.op, v, &self.operand)
+    }
+}
+
+fn compare_op(op: BinOp, a: &Value, b: &Value) -> bool {
+    let ord = compare(a, b);
+    match op {
+        BinOp::Eq => ord == Ordering::Equal,
+        BinOp::Ne => ord != Ordering::Equal,
+        BinOp::Lt => ord == Ordering::Less,
+        BinOp::Le => ord != Ordering::Greater,
+        BinOp::Gt => ord == Ordering::Greater,
+        _ => ord != Ordering::Less,
+    }
+}
+
+/// Zero-based position of `needle` in a one-dimensional range. `kind == 0` is exact;
+/// otherwise the last value `<= needle` in ascending data (cells of other types are skipped).
+fn match_position(needle: &Value, r: &Range, kind: f64, ctx: &dyn Context) -> Option<usize> {
+    let same_type = |v: &Value| {
+        matches!(
+            (v, needle),
+            (Value::Number(_), Value::Number(_))
+                | (Value::Text(_), Value::Text(_))
+                | (Value::Bool(_), Value::Bool(_))
+        )
+    };
+    let mut best = None;
+    for (i, c) in r.cells().enumerate() {
+        let v = ctx.cell(c);
+        if !same_type(&v) {
+            continue;
+        }
+        let ord = compare(&v, needle);
+        if kind == 0.0 {
+            if ord == Ordering::Equal {
+                return Some(i);
+            }
+        } else if kind > 0.0 {
+            if ord == Ordering::Greater {
+                break;
+            }
+            best = Some(i);
+        } else if ord == Ordering::Less {
+            break;
+        } else {
+            best = Some(i);
+        }
+    }
+    best
 }
 
 #[cfg(test)]
@@ -337,5 +582,38 @@ mod tests {
         assert_eq!(ev("ROUND(1234,-2)"), n(1200.0));
         assert_eq!(ev("ABS(1,2)"), Value::Error(ErrorKind::Value));
         assert_eq!(ev("A1:A2"), Value::Error(ErrorKind::Value));
+    }
+
+    #[test]
+    fn lookup_and_conditional_functions() {
+        let e = |s: &str| ev(s);
+        assert_eq!(e("IFERROR(1/0, \"x\")"), Value::Text("x".into()));
+        assert_eq!(e("IFERROR(5, 1/0)"), n(5.0));
+        assert_eq!(e("COUNTIF(A1:A3, \">1\")"), n(2.0));
+        assert_eq!(e("COUNTIF(A1:A3, 2)"), n(1.0));
+        assert_eq!(e("COUNTIF(A1:C1, \"HI\")"), n(1.0));
+        assert_eq!(e("COUNTIF(A1:A3, \"<>2\")"), n(2.0));
+        assert_eq!(e("SUMIF(A1:A3, \">=2\")"), n(5.0));
+        assert_eq!(e("SUMIF(A1:A3, \">=2\", A2:A4)"), n(3.0));
+        assert_eq!(e("INDEX(A1:A3, 2)"), n(2.0));
+        assert_eq!(e("INDEX(A1:C1, 2)"), Value::Text("hi".into()));
+        assert_eq!(e("INDEX(A1:C3, 3, 1)"), n(3.0));
+        assert_eq!(e("INDEX(A1:C3, 4, 1)"), Value::Error(ErrorKind::Ref));
+        assert_eq!(e("MATCH(2, A1:A3, 0)"), n(2.0));
+        assert_eq!(e("MATCH(2.5, A1:A3)"), n(2.0));
+        assert_eq!(e("MATCH(9, A1:A3, 0)"), Value::Error(ErrorKind::Na));
+        assert_eq!(e("MATCH(0, A1:A3)"), Value::Error(ErrorKind::Na));
+        assert_eq!(e("MATCH(\"HI\", A1:C1, 0)"), n(2.0));
+        assert_eq!(
+            e("VLOOKUP(2, A1:B3, 2, FALSE)"),
+            Value::Error(ErrorKind::Ref)
+        );
+        assert_eq!(e("VLOOKUP(1, A1:B3, 2, FALSE)"), Value::Text("hi".into()));
+        assert_eq!(
+            e("VLOOKUP(7, A1:B3, 2, FALSE)"),
+            Value::Error(ErrorKind::Na)
+        );
+        assert_eq!(e("VLOOKUP(2, A1:B3, 3)"), Value::Error(ErrorKind::Ref));
+        assert_eq!(Value::Error(ErrorKind::Na).to_string(), "#N/A");
     }
 }

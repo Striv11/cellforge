@@ -46,3 +46,24 @@ fn deep_row_in_100k_grid() {
     assert_eq!(e.get_display(0, 1), "6");
     assert_eq!(Engine::col_name(27), "AB");
 }
+
+#[test]
+fn lookup_formulas_recalculate_when_table_changes() {
+    let mut e = Engine::new();
+    for (a, v) in [("A1", "apple"), ("B1", "3"), ("A2", "pear"), ("B2", "4")] {
+        e.set_cell(a, v).unwrap();
+    }
+    e.set_cell("D1", "=VLOOKUP(\"pear\",A1:B2,2,FALSE)")
+        .unwrap();
+    e.set_cell("D2", "=IFERROR(VLOOKUP(\"fig\",A1:B2,2,FALSE),\"none\")")
+        .unwrap();
+    e.set_cell("D3", "=SUMIF(B1:B2,\">3\")").unwrap();
+    assert_eq!(e.get_display(0, 3), "4");
+    assert_eq!(e.get_display(1, 3), "none");
+    assert_eq!(e.get_display(2, 3), "4");
+    e.set_cell("A2", "fig").unwrap();
+    e.set_cell("B2", "9").unwrap();
+    assert_eq!(e.get_display(0, 3), "#N/A");
+    assert_eq!(e.get_display(1, 3), "9");
+    assert_eq!(e.get_display(2, 3), "9");
+}

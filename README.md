@@ -82,7 +82,7 @@ See [PLAN.md](PLAN.md) for the 7-day arc.
 - [x] Day 3: incremental recalculation and benchmarks
 - [ ] Day 4: WASM bindings, minimal grid
 - [ ] Day 5: virtualized grid UI
-- [ ] Day 6: more functions, undo/redo, CSV, persistence
+- [ ] Day 6 (lookup functions IFERROR/SUMIF/COUNTIF/INDEX/MATCH/VLOOKUP done): more functions, undo/redo, CSV, persistence
 - [ ] Day 7: charts, Playwright E2E, release
 
 ## License
