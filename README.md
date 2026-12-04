@@ -29,7 +29,7 @@ Building it from scratch exercises several classic engineering ideas:
 ```
 Invariants: evaluation never panics (errors are `Value::Error`), parsing never recurses beyond a fixed depth, and incremental recalculation must equal a full recompute.
 
-Module map (`src/`): `addr` (A1 addresses, ranges), `value` (values, errors), `ast`, `parser`, `eval`, `sheet` (cells, dependency graph, recalculation), `engine` (primitive-typed facade for the JS/WASM boundary: `set_cell`, `get_display`, `viewport`).
+Module map (`src/`): `addr` (A1 addresses, ranges), `value` (values, errors), `ast`, `parser`, `eval`, `sheet` (cells, dependency graph, recalculation), `engine` (primitive-typed facade for the JS/WASM boundary: `set_cell`, `get_display`, `viewport`, plus `undo`/`redo` and `export_csv`/`import_csv`).
 
 Cycles: a cell that is on, or statically downstream of, a cycle evaluates to `#CYCLE!`, even if a lazy function like `IF` would skip the cyclic branch. This keeps incremental and full recalculation identical.
 
@@ -82,7 +82,7 @@ See [PLAN.md](PLAN.md) for the 7-day arc.
 - [x] Day 3: incremental recalculation and benchmarks
 - [ ] Day 4: WASM bindings, minimal grid
 - [ ] Day 5: virtualized grid UI
-- [ ] Day 6 (lookup functions IFERROR/SUMIF/COUNTIF/INDEX/MATCH/VLOOKUP done): more functions, undo/redo, CSV, persistence
+- [ ] Day 6 (lookup functions, undo/redo and CSV import/export done natively): more functions, undo/redo, CSV, persistence
 - [ ] Day 7: charts, Playwright E2E, release
 
 ## License

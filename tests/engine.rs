@@ -67,3 +67,73 @@ fn lookup_formulas_recalculate_when_table_changes() {
     assert_eq!(e.get_display(1, 3), "9");
     assert_eq!(e.get_display(2, 3), "9");
 }
+
+#[test]
+fn undo_redo_restores_values_and_recalculates() {
+    let mut e = Engine::new();
+    e.set_cell("A1", "2").unwrap();
+    e.set_cell("B1", "=A1*10").unwrap();
+    e.set_cell("A1", "5").unwrap();
+    assert_eq!(e.get_display(0, 1), "50");
+    assert!(e.undo());
+    assert_eq!(
+        (e.get_display(0, 0), e.get_display(0, 1)),
+        ("2".into(), "20".into())
+    );
+    assert!(e.undo());
+    assert_eq!(e.get_display(0, 1), "");
+    assert!(e.redo());
+    assert_eq!(e.get_display(0, 1), "20"); // B1 formula restored over A1 = 2
+}
+
+#[test]
+fn new_edit_clears_redo_and_failed_edit_is_not_recorded() {
+    let mut e = Engine::new();
+    e.set_cell("A1", "1").unwrap();
+    e.set_cell("A1", "2").unwrap();
+    assert!(e.undo());
+    assert!(e.can_redo());
+    assert!(e.set_cell("A1", "=1+").is_err());
+    assert!(e.can_redo(), "failed edit must not clear redo");
+    e.set_cell("A1", "9").unwrap();
+    assert!(!e.can_redo());
+    assert!(e.undo());
+    assert_eq!(e.get_display(0, 0), "1");
+    assert!(e.undo());
+    assert!(!e.undo());
+    assert_eq!(e.cell_count(), 0);
+}
+
+#[test]
+fn csv_round_trip_keeps_formulas_and_quoting() {
+    let mut e = Engine::new();
+    e.set_cell("A1", "name, with comma").unwrap();
+    e.set_cell("B1", "say \"hi\"").unwrap();
+    e.set_cell("A3", "4").unwrap();
+    e.set_cell("B3", "=A3*2").unwrap();
+    let csv = e.export_csv();
+    assert_eq!(csv, "\"name, with comma\",\"say \"\"hi\"\"\"\n,\n4,=A3*2\n");
+    let mut f = Engine::new();
+    assert_eq!(f.import_csv(0, 0, &csv).unwrap(), 4);
+    assert_eq!(f.export_csv(), csv);
+    assert_eq!(f.get_display(2, 1), "8");
+}
+
+#[test]
+fn csv_import_is_one_undo_step_and_atomic_on_error() {
+    let mut e = Engine::new();
+    e.set_cell("A1", "keep").unwrap();
+    assert_eq!(e.import_csv(1, 1, "1,2\r\n3,=A2+B2").unwrap(), 4);
+    assert_eq!(e.get_display(2, 2), "1"); // C3 = A2 (empty) + B2 (1)
+    assert!(e.undo());
+    assert_eq!(e.cell_count(), 1);
+    assert!(e.redo());
+    assert_eq!(e.cell_count(), 5);
+    // bad formula in the middle: nothing changes
+    let before = e.export_csv();
+    assert!(e.import_csv(10, 0, "7,8\n=1+,9").is_err());
+    assert_eq!(e.export_csv(), before);
+    assert!(e.import_csv(1_048_575, 0, "1\n2").is_err());
+    assert_eq!(e.export_csv(), before);
+    assert_eq!(Engine::new().export_csv(), "");
+}

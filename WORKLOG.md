@@ -31,3 +31,9 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Instead of idling, added native engine work that does not depend on wasm: `#N/A` error kind plus IFERROR, COUNTIF/SUMIF (operator criteria, same-type matching, offset-aligned sum range), INDEX, MATCH (exact / ascending / descending) and VLOOKUP (exact and approximate). Unit tests in `eval.rs` and a recalculation test in `tests/engine.rs` (editing a lookup table updates dependents).
 - Learned: these functions only take ranges for their table arguments, so the existing static range-dependency tracking covers them with no graph changes.
 - Next: with a wasm toolchain, do the wasm-bindgen wrapper + Node smoke test + grid (Day 4); otherwise TEXT-lite, CSV import/export and undo/redo.
+
+## 2026-12-04 (day 4 still blocked; Day 6 work continued)
+- Still no wasm target/wasm-bindgen/network, so Day 4 stays unticked.
+- Added undo/redo to `Engine` (per-edit before/after inputs, 1000-step cap, new edit clears redo, failed parses are not recorded) and RFC 4180 CSV export/import. Export writes raw inputs so formulas round-trip; import is one undo step and atomic (any bad field rolls everything back).
+- Tests in `tests/engine.rs`: undo/redo with recalculation, redo invalidation, CSV quoting round trip, atomic import and undo of an import. Two of my first assertions were wrong (my arithmetic, not the engine); fixed the expectations after checking by hand.
+- Next: TEXT-lite, copy/paste with relative-reference shifting; wasm wrapper + Node smoke test + grid once a toolchain exists.

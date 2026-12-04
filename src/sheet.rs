@@ -163,6 +163,17 @@ impl Sheet {
         self.cells.get(&key(addr)).map(|c| c.input.as_str())
     }
 
+    /// All non-empty cells with their raw input, sorted by (row, column).
+    pub fn inputs(&self) -> Vec<(CellAddr, &str)> {
+        let mut v: Vec<_> = self
+            .cells
+            .iter()
+            .map(|(a, c)| (*a, c.input.as_str()))
+            .collect();
+        v.sort_by_key(|(a, _)| (a.row, a.col));
+        v
+    }
+
     pub fn len(&self) -> usize {
         self.cells.len()
     }
