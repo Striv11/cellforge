@@ -37,3 +37,9 @@ Newest entries at the bottom. Each entry records what actually changed, what was
 - Added undo/redo to `Engine` (per-edit before/after inputs, 1000-step cap, new edit clears redo, failed parses are not recorded) and RFC 4180 CSV export/import. Export writes raw inputs so formulas round-trip; import is one undo step and atomic (any bad field rolls everything back).
 - Tests in `tests/engine.rs`: undo/redo with recalculation, redo invalidation, CSV quoting round trip, atomic import and undo of an import. Two of my first assertions were wrong (my arithmetic, not the engine); fixed the expectations after checking by hand.
 - Next: TEXT-lite, copy/paste with relative-reference shifting; wasm wrapper + Node smoke test + grid once a toolchain exists.
+
+## 2026-12-05 (day 4 still blocked; Day 6 work continued)
+- Still no wasm target/wasm-bindgen/network, so Day 4 stays unticked.
+- Added copy/paste with relative-reference shifting: `shift::shift_formula` rewrites formula text (keeps `$` absolutes, skips string literals, numeric literals like `1E5` and function names like `LOG10(`), and `Engine::copy_range` copies or cuts a block as one atomic, undoable step. Overlapping source/destination reads original inputs first; a reference that would leave the grid fails the whole paste with nothing changed.
+- Tests: unit tests for shifting and two engine tests (recalculation of pasted formulas, undo, atomic failure, cut, overlap). My first test versions had wrong expectations about undo step counts; fixed the tests, not the engine.
+- Next: TEXT-lite and autosave serialization; wasm wrapper + Node smoke test + grid once a toolchain exists.

@@ -5,6 +5,7 @@
 //! zero-based; out-of-range coordinates never panic.
 use crate::addr::{CellAddr, MAX_COLS, MAX_ROWS};
 use crate::sheet::Sheet;
+use crate::shift::shift_formula;
 
 /// One reversible edit: the cell and its raw input before and after.
 struct Edit {
@@ -151,6 +152,80 @@ impl Engine {
                     after: field,
                 });
             }
+        }
+        let n = step.len() as u32;
+        if n > 0 {
+            self.push_step(step);
+        }
+        Ok(n)
+    }
+
+    /// Copies a block of raw inputs to a new top-left corner, shifting relative
+    /// references like a spreadsheet paste (`=A1` copied one row down becomes `=A2`;
+    /// `$A$1` stays). Overlapping source/destination is fine. With `cut`, the source
+    /// cells are cleared afterwards (references are still shifted, as a simple move).
+    /// One undo step; atomic: on any error nothing changes. Returns cells written.
+    #[allow(clippy::too_many_arguments)] // primitives only, for the wasm boundary
+    pub fn copy_range(
+        &mut self,
+        row0: u32,
+        col0: u32,
+        rows: u32,
+        cols: u32,
+        dest_row: u32,
+        dest_col: u32,
+        cut: bool,
+    ) -> Result<u32, String> {
+        let end_ok = |a: u32, n: u32, max: u32| a.checked_add(n).is_some_and(|e| e <= max);
+        if !end_ok(row0, rows, MAX_ROWS)
+            || !end_ok(col0, cols, MAX_COLS)
+            || !end_ok(dest_row, rows, MAX_ROWS)
+            || !end_ok(dest_col, cols, MAX_COLS)
+        {
+            return Err("range extends past the grid".into());
+        }
+        let (dr, dc) = (dest_row as i64 - row0 as i64, dest_col as i64 - col0 as i64);
+        // Read everything first so overlapping copies see the original inputs.
+        let mut writes: Vec<(u32, u32, String)> = Vec::new();
+        for r in 0..rows {
+            for c in 0..cols {
+                let src = self.get_input(row0 + r, col0 + c);
+                let shifted = shift_formula(&src, dr, dc).map_err(|e| {
+                    format!("{}{}: {e}", CellAddr::col_name(col0 + c), row0 + r + 1)
+                })?;
+                writes.push((dest_row + r, dest_col + c, shifted));
+            }
+        }
+        if cut {
+            let dest = |r: u32, c: u32| {
+                r >= dest_row && r < dest_row + rows && c >= dest_col && c < dest_col + cols
+            };
+            for r in 0..rows {
+                for c in 0..cols {
+                    if !dest(row0 + r, col0 + c) {
+                        writes.push((row0 + r, col0 + c, String::new()));
+                    }
+                }
+            }
+        }
+        let mut step = Step::new();
+        for (row, col, after) in writes {
+            let before = self.get_input(row, col);
+            if before == after {
+                continue;
+            }
+            if let Err(e) = self.apply(row, col, &after) {
+                for e2 in step.iter().rev() {
+                    let _ = self.apply(e2.row, e2.col, &e2.before);
+                }
+                return Err(e);
+            }
+            step.push(Edit {
+                row,
+                col,
+                before,
+                after,
+            });
         }
         let n = step.len() as u32;
         if n > 0 {

@@ -137,3 +137,43 @@ fn csv_import_is_one_undo_step_and_atomic_on_error() {
     assert_eq!(e.export_csv(), before);
     assert_eq!(Engine::new().export_csv(), "");
 }
+
+#[test]
+fn copy_shifts_relative_references_and_undoes() {
+    let mut e = Engine::new();
+    e.set_cell("A1", "2").unwrap();
+    e.set_cell("A2", "3").unwrap();
+    e.set_cell("B1", "=A1*$A$1").unwrap();
+    // Copy B1 down one row: =A2*$A$1
+    assert_eq!(e.copy_range(0, 1, 1, 1, 1, 1, false).unwrap(), 1);
+    assert_eq!(e.get_input(1, 1), "=A2*$A$1");
+    assert_eq!(e.get_display(1, 1), "6");
+    // Editing the source of the pasted formula recalculates it.
+    e.set_cell("A2", "10").unwrap();
+    assert_eq!(e.get_display(1, 1), "20");
+    e.undo();
+    assert_eq!(e.get_display(1, 1), "6");
+    e.undo();
+    assert_eq!(e.get_input(1, 1), "");
+}
+
+#[test]
+fn copy_is_atomic_and_cut_moves() {
+    let mut e = Engine::new();
+    e.set_cell("A1", "1").unwrap();
+    e.set_cell("B1", "=A1").unwrap();
+    // Moving B1's =A1 one column left would leave the grid: nothing changes.
+    let before = e.export_csv();
+    assert!(e.copy_range(0, 1, 1, 1, 0, 0, false).is_err());
+    assert_eq!(e.export_csv(), before);
+    // Overlapping copy reads the original inputs; cut clears the vacated cell.
+    let mut e = Engine::new();
+    e.set_cell("A1", "5").unwrap();
+    e.set_cell("B1", "=A1+1").unwrap();
+    e.copy_range(0, 0, 1, 2, 3, 0, true).unwrap();
+    assert_eq!(e.get_input(0, 0), "");
+    assert_eq!(e.get_input(0, 1), "");
+    assert_eq!(e.get_input(3, 1), "=A4+1");
+    assert_eq!(e.get_display(3, 1), "6");
+    assert!(e.copy_range(0, 0, 2, 2, 1048575, 0, false).is_err());
+}

@@ -29,7 +29,7 @@ Building it from scratch exercises several classic engineering ideas:
 ```
 Invariants: evaluation never panics (errors are `Value::Error`), parsing never recurses beyond a fixed depth, and incremental recalculation must equal a full recompute.
 
-Module map (`src/`): `addr` (A1 addresses, ranges), `value` (values, errors), `ast`, `parser`, `eval`, `sheet` (cells, dependency graph, recalculation), `engine` (primitive-typed facade for the JS/WASM boundary: `set_cell`, `get_display`, `viewport`, plus `undo`/`redo` and `export_csv`/`import_csv`).
+Module map (`src/`): `addr` (A1 addresses, ranges), `value` (values, errors), `ast`, `parser`, `eval`, `sheet` (cells, dependency graph, recalculation), `engine` (primitive-typed facade for the JS/WASM boundary: `set_cell`, `get_display`, `viewport`, plus `undo`/`redo`, `export_csv`/`import_csv` and `copy_range`), `shift` (relative-reference shifting for copy/paste).
 
 Cycles: a cell that is on, or statically downstream of, a cycle evaluates to `#CYCLE!`, even if a lazy function like `IF` would skip the cyclic branch. This keeps incremental and full recalculation identical.
 

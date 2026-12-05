@@ -8,6 +8,7 @@ pub mod engine;
 pub mod eval;
 pub mod parser;
 pub mod sheet;
+pub mod shift;
 pub mod value;
 
 pub use addr::{CellAddr, Range};
